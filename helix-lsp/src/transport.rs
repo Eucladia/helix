@@ -339,7 +339,7 @@ impl Transport {
                         ServerMessage::Call(jsonrpc::Call::Notification(jsonrpc::Notification {
                             jsonrpc: None,
                             method: lsp::notification::Exit::METHOD.to_string(),
-                            params: jsonrpc::Params::None,
+                            params: jsonrpc::Params::Array(vec![transport.name.clone().into()]),
                         }));
                     match transport
                         .process_server_message(&client_tx, notification, &transport.name)

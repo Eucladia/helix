@@ -947,10 +947,9 @@ impl Application {
                     Notification::ProgressMessage(_params) => {
                         // do nothing
                     }
-                    Notification::Exit => {
-                        let status =
-                            format!("Language server exited: {}", language_server!().name());
-                        self.editor.set_status(status);
+                    Notification::Exit(name) => {
+                        self.editor
+                            .set_status(format!("Language server exited: {name}"));
 
                         // LSPs may produce diagnostics for files that haven't been opened in helix,
                         // we need to clear those and remove the entries from the list if this leads to

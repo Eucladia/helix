@@ -538,7 +538,7 @@ pub enum Notification {
     // we inject this notification to signal the LSP is ready
     Initialized,
     // and this notification to signal that the LSP exited
-    Exit,
+    Exit(String),
     PublishDiagnostics(lsp::PublishDiagnosticsParams),
     ShowMessage(lsp::ShowMessageParams),
     LogMessage(lsp::LogMessageParams),
@@ -551,7 +551,10 @@ impl Notification {
 
         let notification = match method {
             lsp::notification::Initialized::METHOD => Self::Initialized,
-            lsp::notification::Exit::METHOD => Self::Exit,
+            lsp::notification::Exit::METHOD => {
+                let [name]: [String; 1] = params.parse()?;
+                Self::Exit(name)
+            }
             lsp::notification::PublishDiagnostics::METHOD => {
                 let params: lsp::PublishDiagnosticsParams = params.parse()?;
                 Self::PublishDiagnostics(params)
