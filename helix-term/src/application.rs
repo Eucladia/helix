@@ -669,8 +669,18 @@ impl Application {
                 self.handle_config_events(event);
                 self.render().await;
             }
-            EditorEvent::LanguageServerMessage((id, call)) => {
-                self.handle_language_server_message(call, id).await;
+            EditorEvent::LanguageServer(event) => {
+                match event {
+                    helix_lsp::LanguageServerEvent::Message { server_id, call } => {
+                        self.handle_language_server_message(call, server_id).await;
+                    }
+                    helix_lsp::LanguageServerEvent::Initialized { server_id } => {
+                        self.handle_language_server_initialized(server_id);
+                    }
+                    helix_lsp::LanguageServerEvent::Exited { server_id, name } => {
+                        self.handle_language_server_exit(server_id, name);
+                    }
+                }
                 // limit render calls for fast language server messages
                 helix_event::request_redraw();
             }
@@ -774,6 +784,52 @@ impl Application {
         }
     }
 
+    fn handle_language_server_initialized(&mut self, server_id: LanguageServerId) {
+        let Some(language_server) = self.editor.language_server_by_id(server_id) else {
+            warn!("can't find language server with id `{}`", server_id);
+            return;
+        };
+
+        // Trigger a workspace/didChangeConfiguration notification after initialization.
+        // This might not be required by the spec but Neovim does this as well, so it's
+        // probably a good idea for compatibility.
+        if let Some(config) = language_server.config() {
+            language_server.did_change_configuration(config.clone());
+        }
+
+        helix_event::dispatch(helix_view::events::LanguageServerInitialized {
+            editor: &mut self.editor,
+            server_id,
+        });
+    }
+
+    fn handle_language_server_exit(&mut self, server_id: LanguageServerId, name: String) {
+        self.editor
+            .set_status(format!("Language server exited: {name}"));
+
+        // LSPs may produce diagnostics for files that haven't been opened in helix,
+        // we need to clear those and remove the entries from the list if this leads to
+        // an empty diagnostic list for said files
+        for diags in self.editor.diagnostics.values_mut() {
+            diags.retain(|(_, provider)| provider.language_server_id() != Some(server_id));
+        }
+
+        self.editor.diagnostics.retain(|_, diags| !diags.is_empty());
+
+        // Clear any diagnostics for documents with this server open.
+        for doc in self.editor.documents_mut() {
+            doc.clear_diagnostics_for_language_server(server_id);
+        }
+
+        helix_event::dispatch(helix_view::events::LanguageServerExited {
+            editor: &mut self.editor,
+            server_id,
+        });
+
+        // Remove the language server from the registry.
+        self.editor.language_servers.remove_by_id(server_id);
+    }
+
     pub async fn handle_language_server_message(
         &mut self,
         call: helix_lsp::Call,
@@ -811,21 +867,6 @@ impl Application {
                 };
 
                 match notification {
-                    Notification::Initialized => {
-                        let language_server = language_server!();
-
-                        // Trigger a workspace/didChangeConfiguration notification after initialization.
-                        // This might not be required by the spec but Neovim does this as well, so it's
-                        // probably a good idea for compatibility.
-                        if let Some(config) = language_server.config() {
-                            language_server.did_change_configuration(config.clone());
-                        }
-
-                        helix_event::dispatch(helix_view::events::LanguageServerInitialized {
-                            editor: &mut self.editor,
-                            server_id,
-                        });
-                    }
                     Notification::PublishDiagnostics(params) => {
                         let uri = match helix_core::Uri::try_from(params.uri) {
                             Ok(uri) => uri,
@@ -946,35 +987,6 @@ impl Application {
                     }
                     Notification::ProgressMessage(_params) => {
                         // do nothing
-                    }
-                    Notification::Exit => {
-                        let status =
-                            format!("Language server exited: {}", language_server!().name());
-                        self.editor.set_status(status);
-
-                        // LSPs may produce diagnostics for files that haven't been opened in helix,
-                        // we need to clear those and remove the entries from the list if this leads to
-                        // an empty diagnostic list for said files
-                        for diags in self.editor.diagnostics.values_mut() {
-                            diags.retain(|(_, provider)| {
-                                provider.language_server_id() != Some(server_id)
-                            });
-                        }
-
-                        self.editor.diagnostics.retain(|_, diags| !diags.is_empty());
-
-                        // Clear any diagnostics for documents with this server open.
-                        for doc in self.editor.documents_mut() {
-                            doc.clear_diagnostics_for_language_server(server_id);
-                        }
-
-                        helix_event::dispatch(helix_view::events::LanguageServerExited {
-                            editor: &mut self.editor,
-                            server_id,
-                        });
-
-                        // Remove the language server from the registry.
-                        self.editor.language_servers.remove_by_id(server_id);
                     }
                 }
             }

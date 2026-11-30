@@ -1,7 +1,7 @@
 use crate::{
     jsonrpc,
     lsp::{self, notification::Notification as _},
-    Error, LanguageServerId, Result,
+    Error, LanguageServerEvent, LanguageServerId, Result,
 };
 use anyhow::Context;
 use log::{error, info};
@@ -60,7 +60,7 @@ impl Transport {
         id: LanguageServerId,
         name: String,
     ) -> (
-        UnboundedReceiver<(LanguageServerId, jsonrpc::Call)>,
+        UnboundedReceiver<LanguageServerEvent>,
         UnboundedSender<Payload>,
         Arc<Notify>,
         Arc<Notify>,
@@ -214,7 +214,7 @@ impl Transport {
 
     async fn process_server_message(
         &self,
-        client_tx: &UnboundedSender<(LanguageServerId, jsonrpc::Call)>,
+        client_tx: &UnboundedSender<LanguageServerEvent>,
         msg: ServerMessage,
         language_server_name: &str,
     ) -> Result<()> {
@@ -245,7 +245,10 @@ impl Transport {
             }
             ServerMessage::Call(call) => {
                 client_tx
-                    .send((self.id, call))
+                    .send(LanguageServerEvent::Message {
+                        server_id: self.id,
+                        call,
+                    })
                     .context("failed to send a message to server")?;
             }
         };
@@ -287,7 +290,7 @@ impl Transport {
     async fn recv(
         transport: Arc<Self>,
         mut server_stdout: BufReader<ChildStdout>,
-        client_tx: UnboundedSender<(LanguageServerId, jsonrpc::Call)>,
+        client_tx: UnboundedSender<LanguageServerEvent>,
     ) {
         let mut recv_buffer = String::new();
         let mut content_buffer = Vec::new();
@@ -334,17 +337,10 @@ impl Transport {
                         }
                     }
 
-                    // Hack: inject a terminated notification so we trigger code that needs to happen after exit
-                    let notification =
-                        ServerMessage::Call(jsonrpc::Call::Notification(jsonrpc::Notification {
-                            jsonrpc: None,
-                            method: lsp::notification::Exit::METHOD.to_string(),
-                            params: jsonrpc::Params::None,
-                        }));
-                    match transport
-                        .process_server_message(&client_tx, notification, &transport.name)
-                        .await
-                    {
+                    match client_tx.send(LanguageServerEvent::Exited {
+                        server_id: transport.id,
+                        name: transport.name.clone(),
+                    }) {
                         Ok(_) => {}
                         Err(err) => {
                             error!("err: <- {:?}", err);
@@ -374,7 +370,7 @@ impl Transport {
     async fn send(
         transport: Arc<Self>,
         mut server_stdin: BufWriter<ChildStdin>,
-        client_tx: UnboundedSender<(LanguageServerId, jsonrpc::Call)>,
+        client_tx: UnboundedSender<LanguageServerEvent>,
         mut client_rx: UnboundedReceiver<Payload>,
         mut inject_rx: UnboundedReceiver<Payload>,
         initialize_notify: Arc<Notify>,
@@ -426,15 +422,10 @@ impl Transport {
                     // server successfully initialized
                     is_pending = false;
 
-                    // Hack: inject an initialized notification so we trigger code that needs to happen after init
-                    let notification = ServerMessage::Call(jsonrpc::Call::Notification(jsonrpc::Notification {
-                        jsonrpc: None,
-
-                        method: lsp::notification::Initialized::METHOD.to_string(),
-                        params: jsonrpc::Params::None,
-                    }));
                     let language_server_name = &transport.name;
-                    match transport.process_server_message(&client_tx, notification, language_server_name).await {
+                    match client_tx.send(LanguageServerEvent::Initialized {
+                        server_id: transport.id,
+                    }) {
                         Ok(_) => {}
                         Err(err) => {
                             error!("{language_server_name} err: <- {err:?}");

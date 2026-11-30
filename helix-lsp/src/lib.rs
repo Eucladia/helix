@@ -535,10 +535,6 @@ impl MethodCall {
 
 #[derive(Debug, PartialEq, Clone)]
 pub enum Notification {
-    // we inject this notification to signal the LSP is ready
-    Initialized,
-    // and this notification to signal that the LSP exited
-    Exit,
     PublishDiagnostics(lsp::PublishDiagnosticsParams),
     ShowMessage(lsp::ShowMessageParams),
     LogMessage(lsp::LogMessageParams),
@@ -550,8 +546,6 @@ impl Notification {
         use lsp::notification::Notification as _;
 
         let notification = match method {
-            lsp::notification::Initialized::METHOD => Self::Initialized,
-            lsp::notification::Exit::METHOD => Self::Exit,
             lsp::notification::PublishDiagnostics::METHOD => {
                 let params: lsp::PublishDiagnosticsParams = params.parse()?;
                 Self::PublishDiagnostics(params)
@@ -579,11 +573,26 @@ impl Notification {
 }
 
 #[derive(Debug)]
+pub enum LanguageServerEvent {
+    Message {
+        server_id: LanguageServerId,
+        call: Call,
+    },
+    Initialized {
+        server_id: LanguageServerId,
+    },
+    Exited {
+        server_id: LanguageServerId,
+        name: String,
+    },
+}
+
+#[derive(Debug)]
 pub struct Registry {
     inner: SlotMap<LanguageServerId, Arc<Client>>,
     inner_by_name: HashMap<LanguageServerName, Vec<Arc<Client>>>,
     syn_loader: Arc<ArcSwap<helix_core::syntax::Loader>>,
-    pub incoming: SelectAll<UnboundedReceiverStream<(LanguageServerId, Call)>>,
+    pub incoming: SelectAll<UnboundedReceiverStream<LanguageServerEvent>>,
     pub file_event_handler: file_event::Handler,
 }
 
@@ -874,7 +883,7 @@ impl LspProgressMap {
     }
 }
 
-struct NewClient(Arc<Client>, UnboundedReceiver<(LanguageServerId, Call)>);
+struct NewClient(Arc<Client>, UnboundedReceiver<LanguageServerEvent>);
 
 enum StartupError {
     NoRequiredRootFound,

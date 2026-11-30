@@ -2,7 +2,7 @@ use crate::{
     file_operations::FileOperationsInterest,
     find_lsp_workspace, jsonrpc,
     transport::{Payload, Transport},
-    Call, Error, LanguageServerId, OffsetEncoding, Result,
+    Error, LanguageServerEvent, LanguageServerId, OffsetEncoding, Result,
 };
 use log::info;
 
@@ -218,11 +218,7 @@ impl Client {
         id: LanguageServerId,
         name: String,
         req_timeout: u64,
-    ) -> Result<(
-        Self,
-        UnboundedReceiver<(LanguageServerId, Call)>,
-        Arc<Notify>,
-    )> {
+    ) -> Result<(Self, UnboundedReceiver<LanguageServerEvent>, Arc<Notify>)> {
         info!("Starting lsp {name:?} in root {root_path:?}");
         // Resolve path to the binary
         let cmd = helix_stdx::env::which(cmd)?;
